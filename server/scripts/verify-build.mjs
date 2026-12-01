@@ -14,7 +14,9 @@ const requiredRuntimeFiles=[
   'src/sds.js',
   'public/app.js',
   'public/api-client.js',
-  'public/validators.js'
+  'public/validators.js',
+  'scripts/verify-build.mjs',
+  'scripts/inventory-engine.mjs'
 ];
 
 const fail=msg=>{throw new Error(msg)};

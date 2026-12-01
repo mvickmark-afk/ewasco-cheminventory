@@ -373,4 +373,4 @@ export function registerLimsRoutes({app,pool,auth,audit}){
       if(!q.rowCount)return res.status(404).json({error:'Result not found'});res.json(q.rows[0]);
     }catch(e){next(e)}
   });
-}
+}

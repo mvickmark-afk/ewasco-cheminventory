@@ -247,6 +247,7 @@ CREATE TABLE IF NOT EXISTS analytical_batches(
   method_id uuid REFERENCES test_methods(id) ON DELETE RESTRICT, status text NOT NULL DEFAULT 'OPEN',
   started_at timestamptz, completed_at timestamptz, accepted_at timestamptz,
   created_by uuid REFERENCES users(id) ON DELETE SET NULL, metadata jsonb NOT NULL DEFAULT '{}'::jsonb,
+  quantity numeric NOT NULL DEFAULT 0 CHECK(quantity >= 0), min_stock numeric NOT NULL DEFAULT 0 CHECK(min_stock >= 0),
   created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
   UNIQUE(organization_id,batch_no)
 );
