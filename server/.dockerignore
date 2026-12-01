@@ -1,3 +1,7 @@
 node_modules
 .env
 uploads
+# Stale nested clone / editor backups must never enter the image
+ewasco-cheminventory
+*.backup
+*.bak
