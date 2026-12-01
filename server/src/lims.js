@@ -1,4 +1,4 @@
-import crypto from 'node:crypto';
+﻿import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import {z} from 'zod';
 import {feature} from './permissions.js';
@@ -237,7 +237,7 @@ export function registerLimsRoutes({app,pool,auth,audit}){
       const q=await c.query("SELECT * FROM samples WHERE organization_id=$1 AND id=$2 FOR UPDATE",[req.user.organization_id,req.params.id]);
       if(!q.rowCount)return res.status(404).json({error:'Sample not found'});
       const current=q.rows[0].status;
-      if(!transition(current,body.status))return res.status(409).json({error:`Invalid sample lifecycle transition: ${current} → ${body.status}`});
+      if(!transition(current,body.status))return res.status(409).json({error:`Invalid sample lifecycle transition: ${current} â†’ ${body.status}`});
       if(['APPROVED','REPORTED','ARCHIVED'].includes(body.status)&&!['Administrator','Laboratory Manager'].includes(req.user.role))return res.status(403).json({error:'Only laboratory management can complete this sample lifecycle action'});
       if(body.status==='APPROVED'){
         const pending=await c.query("SELECT count(*)::int count FROM sample_tests WHERE sample_id=$1 AND status<>'APPROVED'",[req.params.id]);
@@ -374,3 +374,57 @@ export function registerLimsRoutes({app,pool,auth,audit}){
     }catch(e){next(e)}
   });
 }
+;
+
+// ----- Storage location routes -----
+const locationWrite = async (req, res, next) => {
+  try {
+    const c = await pool.connect();
+    let inTransaction = false;
+    try {
+      await c.query('BEGIN');
+      inTransaction = true;
+      const { name, description, type } = req.body;
+      if (!name) throw Error('name is required');
+      const validTypes = ['MAIN_STORE', 'ACID_CABINET', 'ALKALI', 'OXIDISER', 'FLAMMABLE', 'OTHER'];
+      if (type && !validTypes.includes(type)) throw Error('Invalid location type: ' + type);
+      // Check for duplicate name within organization
+      const exists = await c.query('SELECT id FROM storage_locations WHERE organization_id= AND lower(name)=lower()', [req.user.organization_id, name]);
+      if (exists.rowCount) return res.status(409).json({ error: 'A location with this name already exists in your organization' });
+      const id = gen_random_uuid();
+      await c.query(
+        "INSERT INTO storage_locations(id, organization_id, name, description, type, status) VALUES(, , , , , 'ACTIVE')",
+        [id, req.user.organization_id, name, description || '', type || 'OTHER']
+      );
+      await c.query('COMMIT'); committed = true;
+      res.json({ ok: true, location: { id, name, type, status: 'ACTIVE' } });
+    } catch (error) {
+      await c.query('ROLLBACK').catch(() => { }); next(error);
+    } finally { c.release() }
+  } catch (e) { next(e) }
+};
+
+app.post('/api/locations', auth, locationWrite);
+
+const locationAssign = async (req, res, next) => {
+  try {
+    const c = await pool.connect();
+    let inTransaction = true;
+    try {
+      await c.query('BEGIN');
+      inTransaction = true;
+      const { batchId, locationId } = req.body;
+      if (!batchId) throw Error('batchId is required');
+      if (!locationId) throw Error('locationId is required');
+      const batch = await c.query('SELECT id, location_id FROM analytical_batches WHERE id= AND organization_id=', [batchId, req.user.organization_id]);
+      if (!batch.rowCount) return res.status(404).json({ error: 'Batch not found' });
+      await c.query('UPDATE analytical_batches SET location_id= WHERE id=', [locationId, batchId]);
+      await c.query('COMMIT'); committed = true;
+      res.json({ ok: true, batchId, locationId });
+    } catch (error) {
+      await c.query('ROLLBACK').catch(() => { }); next(error);
+    } finally { c.release() }
+  } catch (e) { next(e) }
+};
+
+app.post('/api/locations/assign', auth, locationAssign);
