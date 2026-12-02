@@ -1,6 +1,6 @@
 # Backup and restore
 
-Status: implemented for the database; **uploaded files are not yet covered**.
+Status: implemented for the database and for uploaded SDS file content (backup format version 2); **off-host storage, automated scheduling and point-in-time recovery remain open**.
 
 This document is the operator contract for protecting EWASCO LIMS data. It covers
 what is backed up, how to verify a backup actually restores, and how to run a
@@ -10,14 +10,14 @@ recovery.
 
 | Covered | Not covered |
 | --- | --- |
-| PostgreSQL schema, data, sequences and extensions (`pg_dump` custom format) | SDS / controlled-document file bytes on the `uploads` volume |
-| A checksummed manifest describing every archive | Off-host replication and object storage |
-| Restore verification into a throwaway database | Point-in-time recovery / WAL archiving |
+| PostgreSQL schema, data, sequences and extensions (`pg_dump` custom format) | Off-host replication and object storage |
+| Uploaded file bytes (SDS version files and their checksums) copied beside the archive | Point-in-time recovery / WAL archiving |
+| A checksummed manifest describing every archive and its uploaded-file inventory | Automated scheduling and alerting in the deployment platform |
 
-The gap matters. A database restore without the matching `uploads` volume
-produces records that point at files that no longer exist. Until file-level
-backup exists, the uploads volume must be snapshotted on the same schedule, at
-the same time, and stored beside the dump.
+The gap that used to exist is closed: an archive now ships with a `files` inventory taken
+from the `sds_versions` table, and each inventory entry records whether the source file was
+present, its size and SHA-256. The restore drill verifies those entries against the uploads
+directory before declaring success.
 
 ## Targets
 
@@ -64,8 +64,9 @@ backups/ewasco-<database>-<timestamp>.dump.manifest.json
 
 The manifest records the format version, archive size and SHA-256, server and
 client versions, table count, migration count and latest applied migration, the
-source commit when available, and an explicit `scope` block stating that uploaded
-files are not included.
+source commit when available, an explicit `scope` block (`includesDatabase`,
+`includesUploadedFiles`) and a `files` inventory listing each uploaded file
+with stored name, checksum, size and presence.
 
 Ordering guarantees:
 
@@ -105,11 +106,17 @@ The verifier:
    `--single-transaction --exit-on-error --no-owner --no-privileges`.
 4. Compares the table set, `schema_migrations` count and latest version, and the
    presence of `lims_sample_number_seq`.
-5. Optionally proves a known row survived: `--expect-record=<record id>`.
-6. Drops the temporary database and prints a JSON report.
+5. Verifies every entry of the manifest `files` inventory against the uploads
+   directory: missing source files and checksum or size mismatches fail the drill.
+6. Optionally proves a known row survived: `--expect-record=<record id>`.
+7. Drops the temporary database and prints a JSON report.
 
 It never writes to the source database. A passing run prints
 `event: verify_passed` with `failures: []`; a failure exits 1.
+
+The JSON report now includes a `files` block holding the inventory entries and
+the failures collected while verifying them; a failing entry surfaces in
+`failures` alongside the database-level findings.
 
 Add `--strict-counts` for a full per-table row-count comparison. Only use it
 against a quiesced database, otherwise concurrent writes produce false
@@ -141,7 +148,9 @@ when diagnosing a failure.
 
 - [ ] `npm run backup` exits 0 and prints `backup_completed`
 - [ ] Manifest checksum matches the archive
+- [ ] Backup manifest lists uploaded SDS files with checksums and sizes
 - [ ] `npm run backup:verify` prints `verify_passed` with `failures: []`
+- [ ] Restore drill fails when an uploaded file is missing or tampered
 - [ ] Table counts match (run during a quiet window with `--strict-counts`)
 - [ ] A known record is present after restore
 - [ ] Restored `/readyz` returns 200 after repointing `DATABASE_URL`

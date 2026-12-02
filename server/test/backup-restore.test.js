@@ -68,6 +68,7 @@ test('backup and restore produce a verified, restorable archive',{skip:skipReaso
   const markerId=`BACKUP-VERIFY-${crypto.randomUUID()}`;
   const orgName=`Backup Verify ${crypto.randomUUID()}`;
   let orgId=null;
+  let sdsId=null;
 
   // CI exports TEST_DATABASE_URL only, so every spawned script gets the URL
   // explicitly instead of inheriting an operator's shell environment.
@@ -101,9 +102,9 @@ test('backup and restore produce a verified, restorable archive',{skip:skipReaso
     const manifestFile=`${dumpFile}.manifest.json`;
     const manifest=JSON.parse(await fs.readFile(manifestFile,'utf8'));
 
-    assert.equal(manifest.formatVersion,1);
+    assert.equal(manifest.formatVersion,2);
     assert.equal(manifest.scope.includesDatabase,true);
-    assert.equal(manifest.scope.includesUploadedFiles,false);
+    assert.equal(manifest.scope.includesUploadedFiles,true);
     assert.equal(manifest.file.bytes,(await fs.stat(dumpFile)).size);
     assert.equal(manifest.file.sha256,await sha256(dumpFile));
 
@@ -117,6 +118,47 @@ test('backup and restore produce a verified, restorable archive',{skip:skipReaso
     assert.equal(verify.last.tables.unexpected.length,0);
     assert.equal(verify.last.expectedRecordFound,true);
     assert.equal(verify.last.schemaMigrations.source.count,verify.last.schemaMigrations.restored.count);
+
+    const sdsId=`SDS-BACKUP-${crypto.randomUUID()}`;
+    const storedName=`sds-${crypto.randomUUID()}.pdf`;
+    const sdsBytes=Buffer.from('fake sds content for backup inventory verification');
+    const sdsUploadsDir=path.join(backupDir,'uploads');
+    await fs.mkdir(sdsUploadsDir,{recursive:true});
+    const sdsStoredAbs=path.join(sdsUploadsDir,storedName);
+    await fs.writeFile(sdsStoredAbs,sdsBytes);
+    const sdsSha256=await sha256(sdsStoredAbs);
+
+    await pool.query(
+      'INSERT INTO sds_versions(organization_id,sds_id,version,file_name,mime,size,stored_name,sha256) VALUES($1,$2,$3,$4,$5,$6,$7,$8)',
+      [orgId,sdsId,1,'sample-sds.pdf','application/pdf',sdsBytes.length,storedName,sdsSha256]
+    );
+
+    const backupWithFiles=await runScript('scripts/backup-db.mjs',[],{...env,UPLOAD_DIR:sdsUploadsDir});
+    assert.equal(backupWithFiles.code,0,backupWithFiles.stderr||backupWithFiles.stdout);
+    assert.equal(backupWithFiles.last.event,'backup_completed');
+    const backupWithFilesManifest=JSON.parse(await fs.readFile(`${backupWithFiles.last.file}.manifest.json`,'utf8'));
+    assert.equal(backupWithFilesManifest.scope.includesUploadedFiles,true);
+    const backedUpEntry=backupWithFilesManifest.files.find(entry=>entry.stored_name===storedName);
+    assert.ok(backedUpEntry,'Backup manifest must inventory the uploaded SDS file');
+    assert.equal(backedUpEntry.present,true);
+    assert.equal(backedUpEntry.sds_id,sdsId);
+    assert.equal(backedUpEntry.version,1);
+    assert.equal(backedUpEntry.sha256,sdsSha256);
+    assert.equal(backedUpEntry.size,sdsBytes.length);
+
+    const verifyWithFiles=await runScript('scripts/verify-backup.mjs',[`--file=${backupWithFiles.last.file}`],{...env,UPLOAD_DIR:sdsUploadsDir});
+    assert.equal(verifyWithFiles.code,0,verifyWithFiles.stderr||verifyWithFiles.stdout);
+    assert.equal(verifyWithFiles.last.event,'verify_passed');
+    assert.equal(verifyWithFiles.last.files.failures.length,0);
+
+    const tamperedSdsPath=path.join(sdsUploadsDir,storedName);
+    const tamperedBuffer=Buffer.from(sdsBytes);
+    tamperedBuffer[tamperedBuffer.length-1]=(tamperedBuffer[tamperedBuffer.length-1]+1)%256;
+    await fs.writeFile(tamperedSdsPath,tamperedBuffer);
+    const verifyTamperedFiles=await runScript('scripts/verify-backup.mjs',[`--file=${backupWithFiles.last.file}`],{...env,UPLOAD_DIR:sdsUploadsDir});
+    assert.equal(verifyTamperedFiles.code,1,'Tampered uploaded file must fail verification');
+    assert.equal(verifyTamperedFiles.last.event,'verify_failed');
+    assert.ok(verifyTamperedFiles.last.files.failures.length>0);
 
     await t.test('a corrupted archive is rejected before any restore',async()=>{
       const tamperedSrc=path.join(backupDir,'tampered.dump');
@@ -134,6 +176,9 @@ test('backup and restore produce a verified, restorable archive',{skip:skipReaso
   }finally{
     await pool.query('DELETE FROM records WHERE id=$1',[markerId]).catch(()=>{});
     await pool.query('DELETE FROM organizations WHERE name=$1',[orgName]).catch(()=>{});
+    if(sdsId){
+      await pool.query('DELETE FROM sds_versions WHERE organization_id=$1 AND sds_id=$2',[orgId,sdsId]).catch(()=>{});
+    }
     await pool.end().catch(()=>{});
     await fs.rm(backupDir,{recursive:true,force:true}).catch(()=>{});
   }

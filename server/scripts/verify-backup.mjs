@@ -89,6 +89,7 @@ const quoteIdent=value=>{
 };
 
 const backupDir=path.resolve(process.env.BACKUP_DIR||path.join(process.cwd(),'backups'));
+const uploadsDir=path.resolve(process.env.UPLOAD_DIR||path.join(process.cwd(),'uploads'));
 
 let dumpFile;
 if(fileArg){
@@ -113,7 +114,7 @@ try{
 }
 
 if(manifest){
-  if(manifest.formatVersion!==1)warnings.push(`Unexpected manifest formatVersion: ${manifest.formatVersion}`);
+  if(manifest.formatVersion!==2)warnings.push(`Unexpected manifest formatVersion: ${manifest.formatVersion}`);
   const actual=await sha256File(dumpFile);
   if(manifest.file?.sha256&&manifest.file.sha256!==actual){
     die(`Checksum mismatch: manifest has ${manifest.file.sha256}, file is ${actual}`);
@@ -175,6 +176,21 @@ try{
   const sourceMigrations=await migrationOf(source);
   const restoredMigrations=await migrationOf(restored);
 
+  const uploadedFiles=manifest?.files??[];
+  const fileFailures=[];
+  for(const entry of uploadedFiles){
+    if(entry.present===false)continue;
+    const source=path.join(uploadsDir,entry.stored_name);
+    if(!fs.existsSync(source)){
+      fileFailures.push({stored_name:entry.stored_name,sha256:entry.sha256,error:'Uploaded file is missing from the uploads directory'});
+      continue;
+    }
+    const hash=await sha256File(source);
+    const size=fs.statSync(source).size;
+    if(entry.sha256&&hash!==entry.sha256)fileFailures.push({stored_name:entry.stored_name,sha256:entry.sha256,actual:hash,error:'Uploaded file checksum mismatch'});
+    if(Number(entry.size)!==size)fileFailures.push({stored_name:entry.stored_name,size,expected:Number(entry.size),error:'Uploaded file size mismatch'});
+  }
+
   const sequence=await restored.query("SELECT 1 FROM pg_class WHERE relkind='S' AND relname='lims_sample_number_seq'");
 
   let recordFound=null;
@@ -197,6 +213,7 @@ try{
   }
 
   const failures=[];
+  for(const failure of fileFailures)failures.push(failure);
   if(missing.length)failures.push(`Restored database is missing tables: ${missing.join(', ')}`);
   if(unexpected.length)failures.push(`Restored database has unexpected tables: ${unexpected.join(', ')}`);
   if(!sequence.rowCount)failures.push('Restored database is missing sequence lims_sample_number_seq');
@@ -221,6 +238,7 @@ try{
     expectedRecord:expectRecord,
     expectedRecordFound:recordFound,
     warnings,
+    files:{entries:uploadedFiles,fileFailures},
     failures
   };
 

@@ -12,7 +12,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import {spawn} from 'node:child_process';
 
-const FORMAT_VERSION=1;
+const FORMAT_VERSION=2;
 const SCRIPT='backup-db';
 const log=obj=>console.log(JSON.stringify(obj));
 const die=(message,code=1)=>{log({event:'backup_failed',script:SCRIPT,error:message});process.exit(code)};
@@ -76,8 +76,45 @@ const writeAtomic=async(file,contents)=>{
   await fsp.rename(temp,file);
 };
 
+// Inventory every uploaded file referenced by sds_versions for the backed-up
+// database and copy the bytes into the backup directory beside the dump, so a
+// restore can be proven against real file content rather than schema alone.
+const collectUploadedFiles=async()=>{
+  const entries=[];
+  const files=await pool.query(
+    `SELECT organization_id, sds_id, version, file_name, mime, size, stored_name, sha256 FROM sds_versions ORDER BY organization_id, sds_id, version`
+  );
+  for(const row of files.rows){
+    const size=Number(row.size);
+    const abs=path.join(uploadsDir,row.stored_name);
+    const relative=path.relative(uploadsDir,row.stored_name).split(path.sep).join('/');
+    const present=fs.existsSync(abs);
+    const entry={
+      organization_id:row.organization_id,
+      sds_id:row.sds_id,
+      version:row.version,
+      file_name:row.file_name,
+      mime:row.mime,
+      size,
+      sha256:row.sha256,
+      stored_name:row.stored_name,
+      source:`uploads/${relative}`,
+      present
+    };
+    if(present){
+      const dest=path.join(backupDir,`${fileName}.files`,row.stored_name);
+      await fsp.mkdir(path.dirname(dest),{recursive:true});
+      await fsp.copyFile(abs,dest);
+      entry.copied=true;
+    }
+    entries.push(entry);
+  }
+  return entries;
+};
+
 const databaseUrl=requireEnv('DATABASE_URL');
 const backupDir=path.resolve(process.env.BACKUP_DIR||path.join(process.cwd(),'backups'));
+const uploadsDir=path.resolve(process.env.UPLOAD_DIR||path.join(process.cwd(),'uploads'));
 const retention=Math.max(1,Number.parseInt(process.env.BACKUP_RETENTION||'7',10)||7);
 const pgDump=resolveBinary('pg_dump');
 const pgRestore=resolveBinary('pg_restore');
@@ -142,6 +179,8 @@ try{
     await pool.end();
   }
 
+  const uploadedFiles=await collectUploadedFiles();
+
   // pg_dump newer than the server can emit settings the server rejects (for
   // example SET transaction_timeout on PostgreSQL 16). Surface the mismatch
   // here instead of letting it fail later during a restore.
@@ -166,7 +205,8 @@ try{
       gitCommit:process.env.RAILWAY_GIT_COMMIT_SHA||process.env.GIT_COMMIT||null,
       nodeEnv:process.env.NODE_ENV||null
     },
-    scope:{includesDatabase:true,includesUploadedFiles:false},
+    scope:{includesDatabase:true,includesUploadedFiles:true},
+    files:uploadedFiles,
     pgDumpVersion:clientVersion,
     warnings,
     restoreVerification:`node scripts/verify-backup.mjs --file ${path.join('backups',fileName)}`
@@ -181,6 +221,7 @@ try{
   for(const stale of dumps.slice(retention)){
     await fsp.rm(stale.file,{force:true});
     await fsp.rm(`${stale.file}.manifest.json`,{force:true});
+    await fsp.rm(`${stale.file}.files`,{recursive:true,force:true});
     removed.push(stale.name);
   }
 

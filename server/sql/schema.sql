@@ -1,4 +1,4 @@
-CREATE EXTENSION IF NOT EXISTS pgcrypto;
+﻿CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
 CREATE TABLE IF NOT EXISTS schema_migrations(version text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now());
 
@@ -248,6 +248,7 @@ CREATE TABLE IF NOT EXISTS analytical_batches(
   started_at timestamptz, completed_at timestamptz, accepted_at timestamptz,
   created_by uuid REFERENCES users(id) ON DELETE SET NULL, metadata jsonb NOT NULL DEFAULT '{}'::jsonb,
   quantity numeric NOT NULL DEFAULT 0 CHECK(quantity >= 0), min_stock numeric NOT NULL DEFAULT 0 CHECK(min_stock >= 0),
+  location_id uuid REFERENCES storage_locations(id) ON DELETE SET NULL,
   created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
   UNIQUE(organization_id,batch_no)
 );
@@ -505,3 +506,11 @@ CREATE TABLE IF NOT EXISTS document_approvals(
 CREATE INDEX IF NOT EXISTS document_approvals_version_idx ON document_approvals(organization_id,document_version_id,acted_at DESC);
 
 CREATE INDEX IF NOT EXISTS training_due_idx ON training_records(organization_id,status,expires_at);
+
+CREATE TABLE IF NOT EXISTS storage_locations(
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(), organization_id uuid NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+  name text NOT NULL, description text, type text NOT NULL DEFAULT 'OTHER' CHECK(type IN ('MAIN_STORE','ACID_CABINET','ALKALI','OXIDISER','FLAMMABLE','OTHER')),
+  status text NOT NULL DEFAULT 'ACTIVE' CHECK(status IN ('ACTIVE','INACTIVE','RETIRED')),
+  created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE(organization_id,name)
+);

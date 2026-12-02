@@ -1,0 +1,15 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "type": "node",
+      "request": "launch",
+      "name": "Start EWASCO Server",
+      "runtimeExecutable": "node",
+      "program": "${workspaceFolder}/server/src/server.js",
+      "envFile": "${workspaceFolder}/server/.env",
+      "outputCapture": "std",
+      "skipFiles": ["<node_internals>/*"]
+    }
+  ]
+}
