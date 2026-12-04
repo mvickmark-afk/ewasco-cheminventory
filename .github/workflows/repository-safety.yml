@@ -47,5 +47,23 @@ jobs:
       - name: Install dependencies
         run: npm install --no-audit --no-fund
 
+      # The backup/restore tests exercise real pg_dump and pg_restore. The client
+      # major must match the server major: a pg_dump 18 archive cannot be restored
+      # into PostgreSQL 16 because it emits SET transaction_timeout. This runner
+      # only ships client 18, so take the v16 client from PGDG and pin PG_BIN_DIR.
+      - name: Install matching PostgreSQL client tools
+        run: |
+          set -euo pipefail
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc \
+            -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc
+          codename="$(. /etc/os-release && echo "${VERSION_CODENAME:-}")"
+          [ -n "$codename" ] || codename="$(lsb_release -cs)"
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt ${codename}-pgdg main" \
+            | sudo tee /etc/apt/sources.list.d/pgdg.list >/dev/null
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-client-16
+          echo "PG_BIN_DIR=/usr/lib/postgresql/16/bin" >> "$GITHUB_ENV"
+
       - name: Run safety verifier and tests
         run: npm test

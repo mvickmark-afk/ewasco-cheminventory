@@ -11,3 +11,6 @@ Thumbs.db
 
 # Local duplicate/work directories
 server/ewasco-cheminventory/
+
+# Database dumps and their manifests must never enter version control
+server/backups/

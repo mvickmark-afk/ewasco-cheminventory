@@ -1,5 +1,8 @@
 FROM node:22-alpine
 WORKDIR /app
+# Backup/restore scripts need pg_dump and pg_restore. Keep the client major
+# version aligned with the server (compose and CI both use PostgreSQL 16).
+RUN apk add --no-cache postgresql-client
 COPY package*.json ./
 RUN npm install --omit=dev
 COPY . .

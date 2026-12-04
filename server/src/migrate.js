@@ -11,6 +11,11 @@ const requiredTables=['schema_migrations','organizations','users','sessions','re
 const client=await pool.connect();
 try{
   await client.query('BEGIN');
+  // Serialise concurrent migrations (parallel test files, or replicas starting at
+  // once). CREATE EXTENSION IF NOT EXISTS is not atomic across sessions: two
+  // sessions can both see "missing" and one then fails on pg_extension_name_index.
+  // The xact lock releases automatically on COMMIT or ROLLBACK.
+  await client.query("SELECT pg_advisory_xact_lock(hashtext('ewasco_schema_migration'))");
   await client.query(sql);
   const q=await client.query("SELECT table_name FROM information_schema.tables WHERE table_schema='public' AND table_name=ANY($1)",[requiredTables]);
   const found=new Set(q.rows.map(x=>x.table_name));
