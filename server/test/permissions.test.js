@@ -1,0 +1,3 @@
+import assert from 'node:assert/strict';import test from 'node:test';import {can,feature,validate} from '../src/permissions.js';
+test('least privilege and feature permissions',()=>{assert.equal(can('Storekeeper','delete','chemicals'),false);assert.equal(feature('Administrator','backup'),true);assert.equal(feature('Storekeeper','backup'),false);assert.equal(feature('Analyst/Chemist','sds'),true)});
+test('domain validation',()=>{assert.throws(()=>validate('chemicals',{id:'x',name:'',quantity:-1}));assert.throws(()=>validate('chemicals',{id:'x',name:'A',cas:'bad'}));assert.doesNotThrow(()=>validate('water',{id:'w',qty:1,plantVolume:100,date:'2026-01-01'}))});
